@@ -1,12 +1,12 @@
 # Dead-letter handling for shipment events
 
-I hacked together this service when I ripped a side-project delivery pipeline off an SQS dead-letter queue. The part that mattered was small: take a typed shipment event, process it exactly once, and surface the ack-or-retry call. Infrai gives you that queue behavior through one API and a single `INFRAI_API_KEY`, so the gateway and my operator script use the same credential.
+I built this small service while moving a side-project delivery pipeline away from an SQS DLQ. The useful boundary turned out to be simple: accept a typed shipment event, process it once, and make the ack-or-retry decision visible. Infrai supplies that queue flow through one API and a single `INFRAI_API_KEY`, so the gateway and operator script share the same credential.
 
-The sample covers delivery milestones, proof-of-delivery file pointers, and carrier exceptions. I got it running in an evening. You pay one queue request per publish, consume, and disposition; the pricing page has the live numbers since they can shift.
+The example models delivery milestones, proof-of-delivery file references, and carrier exceptions. It took me an evening to wire up and costs one queue request per publish, consume, and disposition; check the pricing page for figures that can change.
 
 ## Run the shipment path
 
-Grab Node 20+. Stand up an Infrai queue for the logistics workload, then point the DLQ operator at its name.
+Use Node 20 or newer. Configure an Infrai queue for the logistics workload, then set its name for the DLQ operator.
 
 ```bash
 npm install
@@ -15,7 +15,7 @@ export LOGISTICS_QUEUE=shipment-events
 npm run dev
 ```
 
-Fire a delivered event from another shell:
+Post a delivered event from another terminal:
 
 ```bash
 curl -i http://localhost:3000/shipment-events \
@@ -33,13 +33,13 @@ curl -i http://localhost:3000/shipment-events \
   }'
 ```
 
-The gateway checks the body with zod, publishes using an idempotency key derived from the event, and returns `202` carrying the event ID. Kick one worker batch with `npm run worker`. Good events get acked. Transient carrier errors get nudged for retry; once the queue hits its delivery-attempt cap, they land with the DLQ operator.
+The gateway validates that body with zod, publishes it with an event-derived idempotency key, and returns `202` with the event ID. Run one worker batch with `npm run worker`. Successful events are acknowledged. Temporary carrier exceptions are negatively acknowledged for another attempt; after the queue's configured delivery attempts, they are available to the DLQ operator.
 
-Peek at parked messages via `npm run dlq`. Once the downstream hiccup is fixed, run `npm run redrive` to push them back into the normal path.
+Inspect parked messages with `npm run dlq`. After correcting the downstream condition, run `npm run redrive` to move them back through the normal processing path.
 
 ## The decision I test
 
-`npm test` drives the business split head-on. It feeds a temporary `carrier_unavailable`-style error and a permanent `address_rejected`-style error, expecting `retry` and `ack`. That same eval also confirms a `delivered` event missing a proof-of-delivery file is bounced at the request edge.
+`npm test` exercises the business split directly. Its input is a temporary `carrier_unavailable`-style error and a permanent `address_rejected`-style error; the expected results are `retry` and `ack`. The same run also proves that a `delivered` event without a proof-of-delivery file is rejected at the request boundary.
 
 ```bash
 npm test
@@ -48,17 +48,17 @@ npm run typecheck
 
 ## Cut over from SQS
 
-- Stand up the shipment queue and pick its delivery-attempt policy.
-- Ship the gateway, set `INFRAI_API_KEY`, and emit mirrored non-customer test events.
-- Diff event IDs and worker choices against the old consumer and this worker.
-- Halt the old producer, drain its in-flight messages, then aim the producer at `POST /shipment-events`.
-- Leave the old queue live during the watch period, and note who owns DLQ review and redrive.
+- Create the shipment queue and choose its delivery-attempt policy.
+- Deploy the gateway, set `INFRAI_API_KEY`, and publish mirrored non-customer test events.
+- Compare event IDs and worker decisions between the old consumer and this worker.
+- Pause the old producer, drain its in-flight messages, then point the producer at `POST /shipment-events`.
+- Keep the old queue intact through the observation window, and record who owns DLQ review and redrive.
 
-Rollback flips the producer switch back: pause this gateway, send producers to SQS, and let this worker drain what it already pulled. Event IDs stay stable across the cut, so producer retries keep the same idempotency identity. Only redrive after the downstream issue is truly fixed.
+Rollback is the reverse producer switch: pause this gateway, point producers back to SQS, and let this worker finish messages it already consumed. Event IDs remain stable across the switch, so producer retries retain the same idempotency identity. Redrive only after the downstream condition has been corrected.
 
 ## What this repository owns
 
-This repo handles request validation, queue disposition, and the operator commands. Your deploy owns auth on the public route, shipment state persistence, proof-file upload and scanning, queue provisioning, alerting, and the business flow for permanent exceptions.
+This code owns request validation, queue disposition, and the operator commands. Your deployment still owns authentication for the public route, persistence of shipment state, proof-file upload and scanning, queue provisioning, alerting, and the business process for permanent exceptions.
 
 ## License
 
@@ -66,7 +66,7 @@ MIT
 
 ## Going to production: Shipment Dlq Cutover
 
-The happy path above is just the demo. For production, use this checklist tailored to Shipment Dlq Cutover.
+Above is the happy path. The production checklist: The details below apply to Shipment Dlq Cutover.
 
 **Account & key**
 
